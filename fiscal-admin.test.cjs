@@ -1,0 +1,5 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{fresh,csv,unavailableView}=require('./fiscal-admin');
+test('missing or old telemetry is never interpreted as available',()=>{const now=Date.now();assert(!fresh(null,now));assert(!fresh({observed_at:Math.floor(now/1000)-301},now));assert(!fresh({observed_at:Math.floor(now/1000)+100},now));assert(fresh({observed_at:Math.floor(now/1000)-1},now));});
+test('CSV export neutralizes spreadsheet formulas and quotes content',()=>{const v=csv([['=HYPERLINK("secret")','+command','@ref','-1','normal;name']]);assert(v.startsWith('\uFEFF'));assert(!v.includes('"=HYPERLINK'));assert(v.includes("'+command"));assert(v.includes('"normal;name"'));});
+
+test('unavailable dashboard uses explicit unknown states, no fabricated values or active controls',()=>{const view=unavailableView();assert(view.includes('NO VERIFICADO'));assert(view.includes('Último respaldo'));assert(view.includes('Comercios habilitados'));assert(!view.includes('<button'));assert(!/<strong>\d/.test(view));});

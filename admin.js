@@ -47,7 +47,7 @@ async function adminRpc(nombre, parametros) {
 }
 
 const pages={
- inicio:'Inicio',negocios:'Negocios',suscripciones:'Suscripciones',pagos:'Pagos',planes:'Planes y precios',comunicaciones:'Comunicaciones'
+ fiscal:'CONTROL FISCAL ARCA',inicio:'Inicio',negocios:'Negocios',suscripciones:'Suscripciones',pagos:'Pagos',planes:'Planes y precios',comunicaciones:'Comunicaciones'
 };
 function screen(which){$('login').hidden=which!=='login';$('loading').hidden=which!=='loading';$('app').hidden=which!=='app';}
 function escapeHtml(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -909,7 +909,7 @@ function pintarHistorialCom(){
  });
 }
 
-function showPage(key){key=pages[key]?key:'inicio';$('pageTitle').textContent=pages[key];document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===key));if(key==='inicio'){cargarInicio();return;}if(key==='negocios'){cargarNegocios();return;}if(key==='suscripciones'){cargarSuscripciones();return;}if(key==='pagos'){cargarPagos();return;}if(key==='planes'){cargarPlanes();return;}if(key==='comunicaciones'){cargarComunicaciones();return;}
+function showPage(key){window.vicoraAdminFiscal?.unmount();key=pages[key]?key:'inicio';$('pageTitle').textContent=pages[key];document.querySelectorAll('.nav').forEach(b=>b.classList.toggle('active',b.dataset.page===key));if(key==='fiscal'){window.vicoraAdminFiscal.mount($('pageContent'),adminRpc);return;}if(key==='inicio'){cargarInicio();return;}if(key==='negocios'){cargarNegocios();return;}if(key==='suscripciones'){cargarSuscripciones();return;}if(key==='pagos'){cargarPagos();return;}if(key==='planes'){cargarPlanes();return;}if(key==='comunicaciones'){cargarComunicaciones();return;}
  const descriptions={negocios:'Próxima etapa: listado de negocios y suscripciones, con operaciones administrativas seguras.',suscripciones:'Próxima etapa: planes, precios, renovaciones y suspensiones.',pagos:'Próxima etapa: historial detallado de pagos y filtros.'};
  $('pageContent').innerHTML=`<section class="panel"><span class="status">Acceso verificado</span><h3>${escapeHtml(pages[key])}</h3><p>${escapeHtml(descriptions[key])}</p></section>`;
 }
