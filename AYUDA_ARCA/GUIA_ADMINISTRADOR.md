@@ -66,7 +66,7 @@ y los documentos históricos siguen el contrato de acceso vigente.
 
 ## Límites del piloto y regímenes
 
-C está acreditada por la evidencia productiva de VITALIA aportada por el titular.
+C cuenta con evidencia productiva del primer comercio piloto aportada por el titular.
 A/B y sus notas están implementadas y probadas en aislamiento, no acreditadas en
 producción para un responsable inscripto real. Preparar ese segundo piloto sólo
 con identidad, representación y operación legítima autorizadas.
@@ -85,4 +85,4 @@ uno ni se envían mensajes durante pruebas. Las alertas no son permisos.
 
 Publicar sólo tras CI y aprobación. Revertir el merge para retirar la interfaz y
 el script SQL revisado para retirar los contratos nuevos, conservando los datos.
-No fusionar, desplegar, suspender VITALIA ni emitir como parte de esta entrega.
+No fusionar, desplegar, suspender al comercio piloto ni emitir como parte de esta entrega.
