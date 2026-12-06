@@ -1,0 +1,20 @@
+{
+  "synthetic_only": true,
+  "hosted_calls": 0,
+  "results": [
+    {
+      "width": 390,
+      "review_confirmation_required": true,
+      "missing_fields_block_approval": true,
+      "unauthorized_no_actions": true,
+      "no_enable_rpc": true
+    },
+    {
+      "width": 1280,
+      "review_confirmation_required": true,
+      "missing_fields_block_approval": true,
+      "unauthorized_no_actions": true,
+      "no_enable_rpc": true
+    }
+  ]
+}
