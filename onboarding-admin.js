@@ -1,8 +1,10 @@
 /* Administrative onboarding uses existing audited RPCs. Never enables in browser. */
 (function(root){'use strict';
 function missing(q={}){const out=[];for(const [k,l] of [['cuit_emisor','CUIT'],['condicion_iva','Condición IVA'],['punto_venta','Punto WSFE'],['razon_social','Razón social'],['domicilio_fiscal','Domicilio fiscal'],['ingresos_brutos','Ingresos Brutos'],['inicio_actividades','Inicio de actividades']])if(q[k]==null||String(q[k]).trim()==='')out.push(l);if(/^Pendiente/i.test(q.ingresos_brutos||''))out.push('Asesoramiento de Ingresos Brutos');if(q.representacion!=='DELEGADA')out.push('Representación autorizada');if(q.declara_responsabilidad!==true)out.push('Declaración del responsable');if(q.estado!=='SOLICITADA')out.push('Solicitud enviada');return out;}
+const dialogs=new Set();
+function unmount(){for(const d of dialogs)d.close();dialogs.clear();}
 const el=(tag,text)=>{const x=document.createElement(tag);if(text)x.textContent=text;return x;};
-function modal(title){const d=el('dialog');d.className='va-onboarding-dialog';d.style.cssText='box-sizing:border-box;width:min(700px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:1px solid #d3e1ee;border-radius:16px;padding:22px;font:inherit;color:#23374d';d.append(el('h2',title));const close=el('button','Cerrar');close.onclick=()=>d.close();d.addEventListener('close',()=>d.remove());document.body.append(d);return{d,close};}
+function modal(title){const d=el('dialog');d.className='va-onboarding-dialog';d.style.cssText='box-sizing:border-box;width:min(700px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:1px solid #d3e1ee;border-radius:16px;padding:22px;font:inherit;color:#23374d';d.append(el('h2',title));const close=el('button','Cerrar');close.onclick=()=>d.close();d.addEventListener('close',()=>{dialogs.delete(d);d.remove();});dialogs.add(d);document.body.append(d);return{d,close};}
 async function reviewApproval(row,rpc){
  try{const r=await rpc('vicora_arca_admin_onboarding_detail',{p_business:row.business});if(r.error||r.data?.business!==row.business)throw Error();const gaps=missing(r.data.request);if(gaps.length){const v=modal('Faltan requisitos de la solicitud');v.d.append(el('p',gaps.join(' · ')),el('p','No se aprueba una habilitación con datos incompletos. Solicitá la corrección y volvé a revisar la fuente.'),v.close);v.d.showModal();return null;}
   const q=r.data.request;return{...row,issuer:q.cuit_emisor,condition:q.condicion_iva,point:q.punto_venta,representation:q.representacion,review_version:r.data.review_version};
@@ -36,5 +38,5 @@ function mount(container,rpc,data,reload,current){
   save.onclick=async()=>{if(save.disabled||!confirm.checked)return;save.disabled=true;try{const r=await rpc('vicora_arca_admin_onboarding_representative',{p_cuit:cuit.value.trim(),p_name:name.value.trim(),p_source_url:source.value.trim(),p_version:version});if(!current()||!v.d.open)return;if(r.error||r.data?.status!=='INFORMACION_REVISADA_NO_AUTORIZACION_FISCAL')throw Error();message.textContent='Información revisada registrada y auditada. No se habilitó ningún emisor.';version=r.data.version;confirm.checked=false;}catch(_){message.textContent='No se confirmó la actualización. Revisá el CUIT, la fuente y la versión.';}finally{save.disabled=false;}};
  }
 }
-root.vicoraAdminOnboarding={mount,reviewApproval,missing};if(typeof module==='object')module.exports={missing};
+root.vicoraAdminOnboarding={mount,unmount,reviewApproval,missing};if(typeof module==='object')module.exports={missing};
 })(typeof window==='object'?window:globalThis);
