@@ -12,7 +12,7 @@ async function reviewApproval(row,rpc){
 }
 function mount(container,rpc,data,reload,current){
  let area=container.querySelector('#vaOnboarding');if(!area){area=el('section');area.id='vaOnboarding';area.className='panel';container.append(area);}area.textContent='';
- const pending=data.businesses.filter(x=>x.request_state==='SOLICITADA'&&x.state!=='HABILITADO');area.append(el('h3','Incorporación de comercios'),el('p','Solicitudes recibidas sin habilitación registrada: '+pending.length+'. La aprobación tributaria y la habilitación técnica son etapas distintas.'));
+ const pending=data.businesses.filter(x=>x.request_state==='SOLICITADA'&&x.state!=='HABILITADO');area.append(el('h3','Incorporación de comercios'),el('p','Solicitudes recibidas sin habilitación registrada (según filtro): '+pending.length+'. La aprobación tributaria y la habilitación técnica son etapas distintas.'));
  const setup=el('button','Datos del representante VICORA');setup.onclick=()=>representative();area.append(setup);
  for(const row of pending){const card=el('article');card.style.cssText='padding:12px;border-top:1px solid #dce6ef;margin-top:12px';const open=el('button','Abrir solicitud · '+(row.name||row.business));open.onclick=()=>detail(row);card.append(open,el('p','Estado registrado: '+row.request_state+' · '+row.state));area.append(card);}
  async function detail(row){
