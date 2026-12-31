@@ -8,6 +8,18 @@ function fresh(value,now=Date.now()){return value&&Number.isSafeInteger(value.ob
 function serverClock(checkedAt,started,received){if(!Number.isSafeInteger(checkedAt)||checkedAt<=0||!Number.isFinite(started)||!Number.isFinite(received)||received<started||received-started>300000)return null;return {checkedAt,started,received};}
 function serverNow(clock,monotonic){if(!clock||!Number.isFinite(monotonic)||monotonic<clock.received||monotonic-clock.started>300000)return NaN;return clock.checkedAt*1000+monotonic-clock.started;}
 function csv(rows){return '\uFEFF'+rows.map(r=>r.map(v=>'"'+String(v??'').replace(/^\s*[=+@\-\t\r]/,m=>"'"+m).replace(/"/g,'""')+'"').join(';')).join('\r\n');}
+function padronVerified(status,row){
+ return status?.state==='VERIFIED' && status.can_activate===false
+   && typeof status.job==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(status.job)
+   && Number.isSafeInteger(status.version) && status.version===row.review_version
+   && typeof row.request_hash==='string' && /^[0-9a-f]{64}$/.test(row.request_hash)
+   && status.request_hash===row.request_hash;
+}
+function padronApprovalArgs(status,row,reason,types,automatic){
+ if(!padronVerified(status,row)||typeof row.business!=='string'||!row.business||!Array.isArray(types)||!types.length||!types.every(Number.isSafeInteger)||typeof reason!=='string'||reason.trim().length<5||typeof automatic!=='boolean')return null;
+ return {p_business:row.business,p_version:row.review_version,p_request_hash:row.request_hash,p_job:status.job,p_reason:reason.trim(),p_types:types,p_automatic:automatic};
+}
+function padronCanConfirm(status,row,reason,types,manualMode,digest){return (manualMode?/^[0-9a-f]{64}$/.test(digest||""):padronVerified(status,row))&&Array.isArray(types)&&types.length>0&&typeof reason==="string"&&reason.trim().length>=5;}
 function unavailableView(){return '<div class="va-metrics">'+['Comercios habilitados','Pendientes de autorización','Próximos a vencer','Incidencias fiscales','Comprobantes del mes','Último respaldo'].map(t=>'<article class="va-metric"><small>'+t+'</small><strong>—</strong></article>').join('')+'</div><h3>Infraestructura</h3><div class="va-ficha">'+['Contabo','Conexión con ARCA','Supabase fiscal','Respaldo restaurado'].map(t=>'<div><small>'+t+'</small><strong>NO VERIFICADO</strong></div>').join('')+'</div><p>Los indicadores y las acciones estarán disponibles cuando se verifique la conexión fiscal. No se utilizan datos de ejemplo.</p>';}
 let serial=0,cleanup=null;
 function unmount(){root.vicoraAdminOnboarding?.unmount();if(typeof document==='object')document.querySelectorAll('.va-fiscal-dialog').forEach(d=>d.close());serial++;if(cleanup){cleanup();cleanup=null;}}
@@ -36,18 +48,53 @@ async function mount(container,rpc){
  if(root.vicoraAdminOnboarding){const checked=await root.vicoraAdminOnboarding.reviewApproval(row,rpc);if(!checked||!current())return;row=checked;button.dataset.version=String(checked.review_version);}
  const {d,close}=modal('Aprobar solicitud fiscal');const text=document.createElement('p');text.textContent='Revisá la constancia tributaria y la correspondencia con '+(row.name||row.business)+' · CUIT '+(row.issuer||'pendiente')+' · '+(row.condition||'pendiente')+' · PV '+(row.point||'pendiente')+'. El catálogo de WSFE no acredita por sí solo el régimen tributario. Alcance actual: productos en pesos y NC total asociada. No aprobar servicios, exportación, FCE, M, CAEA, moneda extranjera ni tributos especiales no soportados.';
  const reason=document.createElement('textarea');reason.placeholder='Motivo y constancia de revisión';reason.maxLength=512;
- const fileLabel=document.createElement('label');fileLabel.textContent='Constancia revisada: se calcula la huella localmente; el documento no se envía.';const file=document.createElement('input');file.type='file';file.accept='.pdf,.png,.jpg,.jpeg';fileLabel.append(file);let digest=null;const result=document.createElement('p');
- file.onchange=async()=>{digest=null;const chosen=file.files?.[0];if(!chosen||chosen.size>20*1024*1024){result.textContent='Elegí una constancia de hasta 20 MB.';return;}try{const h=await crypto.subtle.digest('SHA-256',await chosen.arrayBuffer());digest=Array.from(new Uint8Array(h),b=>b.toString(16).padStart(2,'0')).join('');result.textContent='Huella calculada. Confirmá la revisión del régimen y los comprobantes.';}catch(_){result.textContent='No se pudo calcular la huella. No se envió el documento.';}};
+ const fileLabel=document.createElement('label');fileLabel.textContent='Constancia revisada: se calcula la huella localmente; el documento no se envía.';const file=document.createElement('input');file.type='file';file.accept='.pdf,.png,.jpg,.jpeg';fileLabel.append(file);let digest=null;const result=document.createElement('p');result.setAttribute('role','status');
+ const padronBox=document.createElement('div'),padronButton=document.createElement('button'),padronMessage=document.createElement('p'),manualButton=document.createElement('button');
+ padronButton.textContent='Verificar en ARCA';manualButton.textContent='Usar constancia manual';padronMessage.setAttribute('role','status');
+ let padronProof=null,manualMode=false,padronBusy=false,padronTimer=null,pollCount=0,fileEpoch=0;
+ fileLabel.hidden=true;padronBox.append(padronButton,padronMessage,manualButton);
+ const stopPadron=()=>{if(padronTimer!==null)clearTimeout(padronTimer);padronTimer=null;};
+ d.addEventListener('close',stopPadron);
+ function showPadron(status){
+  padronProof=padronVerified(status,row)?status:null;
+  if(padronProof){padronMessage.textContent='Datos fiscales coincidentes con ARCA. Restan los controles de habilitación técnica.';padronButton.textContent='Consultar estado';if(!reason.value.trim())reason.value='Constancia de inscripción verificada por ARCA; revisión de alcance fiscal.';return;}
+  const state=status?.state;
+  padronMessage.textContent=state==='PENDING'||state==='RUNNING'?'Consulta solicitada. Esperando la verificación del servidor…':state==='REVIEW_REQUIRED'?'No se verificaron los datos o venció la consulta. Revisá la solicitud o usá la constancia manual.':state==='DISABLED'?'La verificación automática aún no está habilitada.':state==='NOT_REQUESTED'?'Consultá los datos fiscales directamente a ARCA.':'No se confirmó la consulta actual.';
+  padronButton.textContent=state==='NOT_REQUESTED'?'Verificar en ARCA':'Consultar estado';
+ }
+ async function queryPadron(enqueue){
+  if(padronBusy||!d.open||!current()||manualMode)return;
+  stopPadron();padronBusy=true;padronButton.disabled=true;padronProof=null;updateConfirm();
+  try{
+   let r=await rpc('vicora_arca_admin_padron_status',{p_business:row.business});
+   if(!d.open||!current()||manualMode)return;if(r.error)throw Error();
+   if(enqueue&&r.data?.state==='NOT_REQUESTED'){
+    if(!Number.isSafeInteger(row.review_version)||!(/^[0-9a-f]{64}$/).test(row.request_hash||''))throw Error();
+    const q=await rpc('vicora_arca_admin_padron_enqueue',{p_business:row.business,p_version:row.review_version,p_request_hash:row.request_hash});
+    if(!d.open||!current()||manualMode)return;if(q.error)throw Error();
+    r=await rpc('vicora_arca_admin_padron_status',{p_business:row.business});
+    if(!d.open||!current()||manualMode)return;if(r.error)throw Error();
+   }
+   showPadron(r.data);
+   if(['PENDING','RUNNING'].includes(r.data?.state)&&pollCount<24){pollCount++;padronTimer=setTimeout(()=>queryPadron(false),5000);}
+  }catch(_){padronProof=null;padronMessage.textContent='No se pudo verificar el estado. No se aprobó ninguna solicitud.';padronButton.textContent='Consultar estado';}
+  finally{padronBusy=false;padronButton.disabled=false;updateConfirm();}
+ }
+ padronButton.onclick=()=>{pollCount=0;void queryPadron(true);};
+ manualButton.onclick=()=>{manualMode=!manualMode;stopPadron();padronProof=null;digest=null;fileEpoch++;file.value='';fileLabel.hidden=!manualMode;padronButton.hidden=manualMode;padronMessage.textContent=manualMode?'Revisá la constancia original. El archivo no se envía.':'Consultá los datos en ARCA.';manualButton.textContent=manualMode?'Volver a verificación automática':'Usar constancia manual';updateConfirm();if(!manualMode)void queryPadron(false);};
+
+ file.onchange=async()=>{digest=null;const epoch=++fileEpoch,chosen=file.files?.[0];updateConfirm();if(!chosen||chosen.size>20*1024*1024){result.textContent='Elegí una constancia de hasta 20 MB.';return;}try{const h=await crypto.subtle.digest('SHA-256',await chosen.arrayBuffer());if(epoch!==fileEpoch||!manualMode||!d.open)return;digest=Array.from(new Uint8Array(h),b=>b.toString(16).padStart(2,'0')).join('');result.textContent='Huella calculada. Confirmá la revisión del régimen y los comprobantes.';}catch(_){if(epoch===fileEpoch)result.textContent='No se pudo calcular la huella. No se envió el documento.';}finally{updateConfirm();}};
  const types=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent='Alcance estándar verificado en la constancia';types.append(legend);const choices=row.condition==='RI'?[[1,3,'Factura y NC A'],[6,8,'Factura y NC B']]:['MONOTRIBUTO','EXENTO'].includes(row.condition)?[[11,13,'Factura y NC C']]:[];const inputs=[];
  for(const [invoice,credit,label] of choices){const box=document.createElement('input');box.type='checkbox';box.dataset.invoice=invoice;box.dataset.credit=credit;const l=document.createElement('label');l.textContent=label+' ';l.prepend(box);types.append(l);inputs.push(box);}
  const automatic=document.createElement('input');automatic.type='checkbox';automatic.checked=true;const autoLabel=document.createElement('label');autoLabel.append(automatic,document.createTextNode(' Autorizar renovación automática bajo la política vigente, sujeta a todas las verificaciones y revocaciones.'));
- const yes=document.createElement('button');yes.textContent='Confirmar aprobación auditada';yes.onclick=async()=>{const allowed=inputs.filter(x=>x.checked).flatMap(x=>[Number(x.dataset.invoice),Number(x.dataset.credit)]);if(!digest||!allowed.length||reason.value.trim().length<5||busy){result.textContent='Completá la constancia, el motivo y los tipos que verificaste.';return;}busy=true;yes.disabled=true;try{const r=await rpc('vicora_arca_admin_approve',{p_business:button.dataset.approve,p_version:Number(button.dataset.version),p_reason:reason.value.trim(),p_types:allowed,p_evidence_sha256:digest,p_automatic:automatic.checked});if(r.error||r.data?.status!=='PENDIENTE_VERIFICACION_REAL')throw Error();d.close();await load();}catch(_){text.textContent='La aprobación no se confirmó. Actualizá la ficha: una solicitud modificada o revocada requiere nueva revisión.';}finally{busy=false;yes.disabled=false;}};
- d.append(text,reason,fileLabel,types,autoLabel,result,yes,close);d.showModal();}
+ const yes=document.createElement('button');yes.textContent='Confirmar aprobación auditada';const allowedTypes=()=>inputs.filter(x=>x.checked).flatMap(x=>[Number(x.dataset.invoice),Number(x.dataset.credit)]);function updateConfirm(){yes.disabled=busy||padronBusy||!padronCanConfirm(padronProof,row,reason.value,allowedTypes(),manualMode,digest);}reason.oninput=updateConfirm;inputs.forEach(x=>x.onchange=updateConfirm);yes.onclick=async()=>{const allowed=allowedTypes();if(!padronCanConfirm(padronProof,row,reason.value,allowed,manualMode,digest)||busy||padronBusy){result.textContent='Verificá la constancia, el motivo y los tipos que corresponden.';return;}busy=true;yes.disabled=true;try{const args=manualMode?{p_business:button.dataset.approve,p_version:Number(button.dataset.version),p_reason:reason.value.trim(),p_types:allowed,p_evidence_sha256:digest,p_automatic:automatic.checked}:padronApprovalArgs(padronProof,row,reason.value,allowed,automatic.checked);if(!args)throw Error();const r=await rpc(manualMode?'vicora_arca_admin_approve':'vicora_arca_admin_padron_confirm',args);if(r.error||r.data?.status!=='PENDIENTE_VERIFICACION_REAL')throw Error();d.close();await load();}catch(_){text.textContent='La aprobación no se confirmó. Actualizá la ficha: una solicitud modificada o revocada requiere nueva revisión.';}finally{busy=false;updateConfirm();}};
+ d.append(text,padronBox,reason,fileLabel,types,autoLabel,result,yes,close);d.showModal();updateConfirm();void queryPadron(false);}
 
  async function load(){if(!current())return;const request=++loadSerial,started=performance.now();try{const r=await rpc('vicora_arca_admin_dashboard',{});const received=performance.now(),nextClock=serverClock(r.data?.checked_at,started,received);if(r.error||!r.data||!Array.isArray(r.data.businesses)||!nextClock)throw Error();if(!current()||request!==loadSerial)return;clock=nextClock;data=r.data;paint();q('vfExport').disabled=false;}catch(_){if(!current()||request!==loadSerial)return;clock=null;q('vfMessage').textContent='Panel incorporado. NO VERIFICADO: el contrato fiscal administrativo no está disponible o tu sesión no está autorizada. No se muestran indicadores anteriores como actuales.';data=null;container.querySelector('#vaOnboarding')?.remove();q('vfPolicy').textContent='';q('vfMonitor').innerHTML=unavailableView();q('vfResults').textContent='';q('vfExport').disabled=true;}}
  q('vfSearch').oninput=e=>{filter=e.target.value.toLocaleLowerCase('es');paint();};q('vfState').onchange=e=>{status=e.target.value;paint();};q('vfPeriod').onchange=e=>{period=e.target.value;paint();};q('vfRefresh').onclick=load;
  q('vfExport').onclick=()=>{if(!data)return;const rows=[['Comercio','Estado','Período','Factura A','Factura B','Factura C','NC A','NC B','NC C','Pendientes'],...report().map(x=>[x.name||x.business,x.state,period,...[1,6,11,3,8,13].map(k=>x.counts?.[period]?.[k]||0),x.uncertain||0])],url=URL.createObjectURL(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='vicora-control-fiscal.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);};
  cleanup=()=>{clearInterval(timer);container.classList.remove('va-fiscal');};await load();if(!current())return unmount;timer=setInterval(()=>{if(!current()){clearInterval(timer);return;}if(document.visibilityState!=='hidden'&&!busy)void load();},60000);return unmount;
 }
-root.vicoraAdminFiscal={mount,unmount};if(typeof module==='object')module.exports={fresh,serverClock,serverNow,csv,unavailableView};
+root.vicoraAdminFiscal={mount,unmount};if(typeof module==='object')module.exports={fresh,serverClock,serverNow,csv,unavailableView,padronVerified,padronApprovalArgs,padronCanConfirm};
 })(typeof window==='object'?window:globalThis);
+

@@ -7,7 +7,7 @@ const el=(tag,text)=>{const x=document.createElement(tag);if(text)x.textContent=
 function modal(title){const d=el('dialog');d.className='va-onboarding-dialog';d.style.cssText='box-sizing:border-box;width:min(700px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:1px solid #d3e1ee;border-radius:16px;padding:22px;font:inherit;color:#23374d';d.append(el('h2',title));const close=el('button','Cerrar');close.onclick=()=>d.close();d.addEventListener('close',()=>{dialogs.delete(d);d.remove();});dialogs.add(d);document.body.append(d);return{d,close};}
 async function reviewApproval(row,rpc){
  try{const r=await rpc('vicora_arca_admin_onboarding_detail',{p_business:row.business});if(r.error||r.data?.business!==row.business)throw Error();const gaps=missing(r.data.request);if(gaps.length){const v=modal('Faltan requisitos de la solicitud');v.d.append(el('p',gaps.join(' · ')),el('p','No se aprueba una habilitación con datos incompletos. Solicitá la corrección y volvé a revisar la fuente.'),v.close);v.d.showModal();return null;}
-  const q=r.data.request;return{...row,issuer:q.cuit_emisor,condition:q.condicion_iva,point:q.punto_venta,representation:q.representacion,review_version:r.data.review_version};
+  const q=r.data.request;return{...row,issuer:q.cuit_emisor,condition:q.condicion_iva,point:q.punto_venta,representation:q.representacion,review_version:r.data.review_version,request_hash:r.data.progress?.request_hash};
  }catch(_){const v=modal('Ficha no verificada');v.d.append(el('p','No se pudo consultar el contrato de alta o la sesión. No se aprueba utilizando datos anteriores. Requiere instalar y revisar el contrato, si todavía no está disponible.'),v.close);v.d.showModal();return null;}
 }
 function mount(container,rpc,data,reload,current){
@@ -40,3 +40,4 @@ function mount(container,rpc,data,reload,current){
 }
 root.vicoraAdminOnboarding={mount,unmount,reviewApproval,missing};if(typeof module==='object')module.exports={missing};
 })(typeof window==='object'?window:globalThis);
+
